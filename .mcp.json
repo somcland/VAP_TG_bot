@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "livedune_api": {
+      "type": "http",
+      "url": "https://api.livedune.com/mcp",
+      "headers": {
+        "Authorization": "Bearer ${LIVEDUNE_API_TOKEN}"
+      }
+    }
+  }
+}

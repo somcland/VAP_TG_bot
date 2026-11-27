@@ -63,3 +63,24 @@ journalctl -u astr-parser -f
 ## Источники
 
 Список хранится в `sources.py`, это просто usernames.
+
+## LiveDune (MCP для Claude Code)
+
+В корне лежит `.mcp.json` — подключение к MCP-серверу LiveDune (только чтение: аккаунты, посты, статистика, stories, черновики автопостинга).
+Токен в файл не пишется, он берётся из переменной окружения:
+
+```bash
+export LIVEDUNE_API_TOKEN=...   # токен из настроек LiveDune
+claude                          # запустить Claude Code в папке проекта
+```
+
+Проверка: `/mcp` внутри Claude Code или `claude mcp list`.
+
+Аккаунты ВАП в LiveDune (проект «Машины дела»):
+
+| ID | Площадка | Ссылка |
+|---|---|---|
+| 2076829 | Telegram | https://t.me/vapastr |
+| 3398434 | VK | https://vk.com/club234772383 |
+| 3398491 | MAX | ВАП / Астрахань афиша |
+| 3525649 | MAX | ВАП / Афиша Астрахань (проект default) |
