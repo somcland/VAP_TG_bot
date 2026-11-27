@@ -229,7 +229,11 @@ def visible_len(h: str) -> int:
 
 def compose(p: Post, limit: int = TEXT_MAX) -> str:
     when = p.date.astimezone(TZ).strftime("%d.%m · %H:%M")
-    head = f"<b>{html.escape(p.source)}</b>\n<i>{when}</i>"
+    if p.platform == "ig":
+        origin, name = "📸 Instagram", p.handle.removeprefix(IG_PREFIX)
+    else:
+        origin, name = "✈️ Telegram", p.source
+    head = f"<b>{origin} · {html.escape(name)}</b>\n<i>{when}</i>"
     text = html.escape(tidy(p.text or ""))
     full = f"{head}\n\n{text}" if text else head
     if visible_len(full) <= limit:
