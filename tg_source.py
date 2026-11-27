@@ -68,6 +68,9 @@ class TelegramSource:
                 for br in text_el.find_all("br"):
                     br.replace_with("\n")
                 text = text_el.get_text()
+            elif msg.select_one(".message_media_not_supported"):
+                # такие посты (репост сторис, розыгрыш, платный контент) t.me/s не показывает вообще
+                text = "⚠️ Telegram не показывает этот пост в веб-версии — открой его по кнопке ниже."
             else:
                 text = ""
 
