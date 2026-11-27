@@ -18,7 +18,7 @@ from aiogram.types import (BotCommand, CallbackQuery, InlineKeyboardButton,
 from dotenv import load_dotenv
 
 import sources as seed
-from livedune_source import LiveDuneInstagram
+from livedune_source import LiveDuneSource
 from models import Post
 from tg_source import TelegramSource
 
@@ -39,10 +39,17 @@ PRESETS = {1: [10], 2: [10, 19], 3: [9, 14, 20]}
 HOUR_GRID = list(range(8, 24))
 
 tg = TelegramSource()
-ig = LiveDuneInstagram(os.getenv("LIVEDUNE_API_TOKEN"))
-IG_PREFIX = "ig:"            # Instagram-источники хранятся в sources.json как «ig:имя»
-IG_LOOKBACK = timedelta(hours=48)   # LiveDune может отдать пост с опозданием — перепроверяем окно
-IG_SEEN_MAX = 300
+ld = LiveDuneSource(os.getenv("LIVEDUNE_API_TOKEN"))
+# Источники через LiveDune хранятся в sources.json с префиксом платформы: «ig:имя», «max:имя»
+LD_PLATFORMS = {"ig": ("📸", "Instagram"), "max": ("💬", "MAX")}
+IG_PREFIX = "ig:"
+LD_LOOKBACK = timedelta(hours=48)   # LiveDune может отдать пост с опозданием — перепроверяем окно
+LD_SEEN_MAX = 300
+
+
+def ld_platform(src: str) -> str | None:
+    pf = src.split(":", 1)[0] if ":" in src else None
+    return pf if pf in LD_PLATFORMS else None
 dp = Dispatcher()
 run_lock = asyncio.Lock()
 awaiting_source: set[int] = set()     # чаты, от которых ждём ссылку на канал
@@ -70,8 +77,12 @@ def save_state(state: dict):
     write_json(STATE_FILE, state)
 
 
+def ld_title(platform: str, name: str) -> str:
+    return f"{name} · {LD_PLATFORMS[platform][1]}"
+
+
 def ig_title(handle: str) -> str:
-    return f"{handle} · Instagram"
+    return ld_title("ig", handle)
 
 
 def load_sources() -> dict[str, str]:
@@ -88,6 +99,12 @@ def load_sources() -> dict[str, str]:
         for h in getattr(seed, "INSTAGRAM", []):
             data.setdefault(IG_PREFIX + h, ig_title(h))
         state["_ig_seeded"] = True
+        save_state(state)
+        changed = True
+    if not state.get("_max_seeded"):
+        for h, title in getattr(seed, "MAX", []):
+            data.setdefault("max:" + h, ld_title("max", title))
+        state["_max_seeded"] = True
         save_state(state)
         changed = True
     if changed:
@@ -156,9 +173,9 @@ async def collect(chat_id: int, forced_since: datetime | None, progress: Message
     titles_changed = False
 
     for n, h in enumerate(srcs, 1):
-        if h.startswith(IG_PREFIX):
-            if ig.enabled:
-                posts.extend(await collect_ig(chat_state, h, srcs[h], forced_since, started, default))
+        if ld_platform(h):
+            if ld.enabled:
+                posts.extend(await collect_ld(chat_state, h, srcs[h], forced_since, started, default))
         else:
             k = key("tg", h)
             since = forced_since or (datetime.fromisoformat(chat_state[k]) if k in chat_state else default)
@@ -177,38 +194,40 @@ async def collect(chat_id: int, forced_since: datetime | None, progress: Message
             except Exception:
                 pass
 
-    state.setdefault("_ig_seeded", True)        # флаг ставится при старте, не теряем его
+    fresh_state = load_state()                   # флаги ставятся при старте, не теряем их
+    for flag in ("_ig_seeded", "_max_seeded"):
+        state.setdefault(flag, fresh_state.get(flag, True))
     save_state(state)
     if titles_changed:
         save_sources(srcs)
     return posts
 
 
-async def collect_ig(chat_state: dict, src: str, title: str, forced: datetime | None,
+async def collect_ld(chat_state: dict, src: str, title: str, forced: datetime | None,
                      started: datetime, default: datetime) -> list[Post]:
-    """Instagram через LiveDune. Кроме времени проверки помним id уже присланных постов:
+    """Instagram / MAX через LiveDune. Кроме времени проверки помним уже присланные посты:
     LiveDune подтягивает посты с задержкой, поэтому окно каждый раз берём на 48 ч назад."""
-    h = src[len(IG_PREFIX):]
-    k = key("ig", h)
-    seen_k = key("ig_seen", h)
+    pf, h = src.split(":", 1)
+    k = key(pf, h)
+    seen_k = key(f"{pf}_seen", h)
     seen = set(chat_state.get(seen_k, []))
     if forced:
         since = forced
     elif k in chat_state:
-        since = datetime.fromisoformat(chat_state[k]) - IG_LOOKBACK
+        since = datetime.fromisoformat(chat_state[k]) - LD_LOOKBACK
     else:
         since = default
     try:
-        found = await ig.fetch(h, since)
+        found = await ld.fetch(pf, h, since)
     except Exception:
-        log.exception("ig %s", h)
+        log.exception("%s %s", pf, h)
         return []
     fresh = [p for p in found if forced or p.url not in seen]
     for p in fresh:
         p.handle = src
         p.source = title
     chat_state[k] = started.isoformat()
-    chat_state[seen_k] = (list(seen) + [p.url for p in found if p.url not in seen])[-IG_SEEN_MAX:]
+    chat_state[seen_k] = (list(seen) + [p.url for p in found if p.url not in seen])[-LD_SEEN_MAX:]
     return fresh
 
 
@@ -229,8 +248,9 @@ def visible_len(h: str) -> int:
 
 def compose(p: Post, limit: int = TEXT_MAX) -> str:
     when = p.date.astimezone(TZ).strftime("%d.%m · %H:%M")
-    if p.platform == "ig":
-        origin, name = "📸 Instagram", p.handle.removeprefix(IG_PREFIX)
+    if p.platform in LD_PLATFORMS:
+        icon, label = LD_PLATFORMS[p.platform]
+        origin, name = f"{icon} {label}", p.source.removesuffix(f" · {label}")
     else:
         origin, name = "✈️ Telegram", p.source
     head = f"<b>{origin} · {html.escape(name)}</b>\n<i>{when}</i>"
@@ -411,8 +431,8 @@ def list_view() -> tuple[str, InlineKeyboardMarkup]:
 
 
 ADD_TEXT = ("<b>Добавить источник</b>\n\nПришли ссылку на Telegram-канал или его @username, "
-            "либо ссылку на Instagram-профиль\n"
-            "<i>например t.me/kudapoyti_ast или instagram.com/timvlm</i>")
+            "либо ссылку на Instagram-профиль или канал MAX\n"
+            "<i>например t.me/kudapoyti_ast, instagram.com/timvlm, max.ru/имя_канала</i>")
 ADD_KB = InlineKeyboardMarkup(inline_keyboard=[[
     InlineKeyboardButton(text="← Настройки", callback_data="set:main")]])
 
@@ -472,6 +492,7 @@ async def cb_src_del(cq: CallbackQuery):
 
 
 IG_RE = re.compile(r"^(?:https?://)?(?:www\.)?instagram\.com/([A-Za-z0-9_.]{1,30})/?(?:\?\S*)?$")
+MAX_RE = re.compile(r"^(?:https?://)?(?:www\.)?max\.ru/([A-Za-z0-9_\-]{3,64})/?(?:\?\S*)?$")
 HANDLE_RE = re.compile(r"^(?:(?:https?://)?(?:t\.me|telegram\.me)/(?:s/)?([A-Za-z0-9_]{4,})\S*|@?([A-Za-z0-9_]{4,}))$")
 
 
@@ -481,7 +502,10 @@ async def add_source(msg: Message):
         InlineKeyboardButton(text="← Настройки", callback_data="set:main")]])
     igm = IG_RE.search(msg.text.strip())
     if igm:
-        return await add_ig_source(msg, igm[1].lower(), back)
+        return await add_ld_source(msg, "ig", igm[1].lower(), back)
+    mxm = MAX_RE.search(msg.text.strip())
+    if mxm:
+        return await add_ld_source(msg, "max", mxm[1], back)
     m = HANDLE_RE.search(msg.text.strip())
     h = m and (m[1] or m[2])
     if not h:
@@ -503,20 +527,34 @@ async def add_source(msg: Message):
                      reply_markup=back)
 
 
-async def add_ig_source(msg: Message, h: str, back: InlineKeyboardMarkup):
-    if not ig.enabled:
-        return await msg.answer("Instagram выключен: на сервере не задан LIVEDUNE_API_TOKEN", reply_markup=ADD_KB)
+async def max_title(h: str) -> str:
+    """Название MAX-канала из og:title страницы max.ru; не вышло — берём имя из ссылки."""
+    try:
+        html_text = await tg._page_url(f"https://max.ru/{h}")
+        m = re.search(r'property="og:title"\s+content="([^"]+)"', html_text) or \
+            re.search(r"<title>([^<]+?)(?: в мессенджере MAX)?</title>", html_text)
+        if m:
+            return html.unescape(m[1]).strip()
+    except Exception:
+        log.exception("max title %s", h)
+    return h
+
+
+async def add_ld_source(msg: Message, pf: str, h: str, back: InlineKeyboardMarkup):
+    label = LD_PLATFORMS[pf][1]
+    if not ld.enabled:
+        return await msg.answer(f"{label} выключен: на сервере не задан LIVEDUNE_API_TOKEN", reply_markup=ADD_KB)
     srcs = load_sources()
-    k = IG_PREFIX + h
+    k = f"{pf}:{h}"
     if k in srcs:
         awaiting_source.discard(msg.chat.id)
         return await msg.answer(f"«{html.escape(srcs[k])}» уже есть в источниках", reply_markup=back)
     try:
-        await ig.resolve(h)
+        await ld.resolve(pf, h)
     except Exception:
-        return await msg.answer("LiveDune не нашёл этот профиль: он закрытый или ссылка неверная. "
+        return await msg.answer("LiveDune не нашёл этот источник: он закрытый или ссылка неверная. "
                                 "Попробуй другой.", reply_markup=ADD_KB)
-    srcs[k] = ig_title(h)
+    srcs[k] = ld_title(pf, h if pf == "ig" else await max_title(h))
     save_sources(srcs)
     awaiting_source.discard(msg.chat.id)
     await msg.answer(f"✅ Добавил «{html.escape(srcs[k])}»\n<i>Теперь источников: {len(srcs)}</i>",
@@ -606,7 +644,7 @@ async def scheduler(bot: Bot):
 
 async def main():
     await tg.start()
-    await ig.start()
+    await ld.start()
     load_sources()
     bot = Bot(BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
     await bot.set_my_commands([
@@ -620,7 +658,7 @@ async def main():
     finally:
         task.cancel()
         await tg.stop()
-        await ig.stop()
+        await ld.stop()
 
 
 if __name__ == "__main__":

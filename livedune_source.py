@@ -1,4 +1,4 @@
-"""Instagram через LiveDune API: без логина в Instagram, только токен LiveDune.
+"""Instagram и MAX через LiveDune API: без логинов, только токен LiveDune.
 
 /search по ссылке на профиль возвращает id аккаунта: числовой, если он есть в кабинете,
 или временный UUID «быстрого анализа». Повторный /search заодно освежает данные,
@@ -16,6 +16,8 @@ API = "https://api.livedune.com"
 # В каком поясе LiveDune отдаёт поле created
 LD_TZ = ZoneInfo(os.getenv("LIVEDUNE_TZ", "Europe/Moscow"))
 
+URLS = {"ig": "https://www.instagram.com/{}", "max": "https://max.ru/{}"}
+
 MEDIA = {"reels": "🎬", "video": "🎬", "igtv": "🎬", "carousel": "🖼", "album": "🖼", "image": "📷"}
 
 
@@ -23,7 +25,7 @@ class LiveDuneError(Exception):
     pass
 
 
-class LiveDuneInstagram:
+class LiveDuneSource:
     def __init__(self, token: str | None):
         self.token = token
         self.session: aiohttp.ClientSession | None = None
@@ -52,14 +54,16 @@ class LiveDuneInstagram:
             raise LiveDuneError(f"{path}: {r.status} {data.get('error') if isinstance(data, dict) else data}")
         return data
 
-    async def resolve(self, handle: str) -> str:
-        data = await self._get("/search", url=f"https://www.instagram.com/{handle}")
+    async def resolve(self, platform: str, handle: str) -> str:
+        data = await self._get("/search", url=URLS[platform].format(handle))
         return str(data["id"])
 
-    async def fetch(self, handle: str, since: datetime) -> list[Post]:
-        acc = await self.resolve(handle)
-        date_from = (since.astimezone(LD_TZ) - timedelta(days=1)).date().isoformat()
-        date_to = (datetime.now(LD_TZ) + timedelta(days=1)).date().isoformat()
+    async def fetch(self, platform: str, handle: str, since: datetime) -> list[Post]:
+        acc = await self.resolve(platform, handle)
+        today = datetime.now(LD_TZ).date()
+        # date_to позже сегодняшнего дня LiveDune отвергает с «Invalid params»
+        date_from = min((since.astimezone(LD_TZ) - timedelta(days=1)).date(), today).isoformat()
+        date_to = today.isoformat()
         posts: list[Post] = []
         after = None
         for _ in range(10):                         # страховка от бесконечной пагинации
@@ -79,8 +83,8 @@ class LiveDuneInstagram:
                 if d <= since:
                     continue
                 posts.append(Post(
-                    "ig", handle, handle, d, it.get("text") or "",
-                    it.get("url") or f"https://www.instagram.com/{handle}/",
+                    platform, handle, handle, d, it.get("text") or "",
+                    it.get("url") or URLS[platform].format(handle),
                     MEDIA.get(str(it.get("type")).lower(), "📷"),
                     [it["image"]] if it.get("image") else [],
                 ))

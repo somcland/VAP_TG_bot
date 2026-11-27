@@ -37,6 +37,11 @@ class TelegramSource:
             r.raise_for_status()
             return await r.text()
 
+    async def _page_url(self, url: str) -> str:
+        async with self.session.get(url) as r:
+            r.raise_for_status()
+            return await r.text()
+
     @staticmethod
     def _parse(html: str, handle: str) -> tuple[str, list[Post], int | None]:
         soup = BeautifulSoup(html, "html.parser")
