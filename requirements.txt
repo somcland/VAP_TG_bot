@@ -1,5 +1,4 @@
 aiogram>=3.13
 aiohttp>=3.9
 beautifulsoup4>=4.12
-instaloader>=4.13
 python-dotenv>=1.0

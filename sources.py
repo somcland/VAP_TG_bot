@@ -13,17 +13,18 @@ TELEGRAM = [
     "astr_archaeology",
 ]
 
-# Instagram пока отключён: без входа в аккаунт он не отдаёт посты.
-# INSTAGRAM = [
-#     "bar_purple",
-#     "sherst.time",
-#     "kitty_coffee30",
-#     "piteinyidom",
-#     "rymochnaya_centralnaya",
-#     "run8512team",
-#     "timvlm",
-#     "lulu.astr",
-#     "sreda.ast",
-#     "8512chess",
-#     "dkbar_ast",
-# ]
+# Instagram читается через LiveDune API (нужен LIVEDUNE_API_TOKEN в .env).
+# Добавляется в источники один раз, дальше управляется в боте (/settings).
+INSTAGRAM = [
+    "bar_purple",
+    "sherst.time",
+    "kitty_coffee30",
+    "piteinyidom",
+    "rymochnaya_centralnaya",
+    "run8512team",
+    "timvlm",
+    "lulu.astr",
+    "sreda.ast",
+    "8512chess",
+    "dkbar_ast",
+]
